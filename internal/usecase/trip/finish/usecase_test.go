@@ -20,11 +20,12 @@ import (
 func TestExecute(t *testing.T) {
 	failure := errors.New("database secret")
 	for _, tc := range []struct {
-		name                                 string
-		getErr, finishErr, historyErr, txErr error
-		completed                            bool
+		name                                             string
+		getErr, finishErr, historyErr, txErr, publishErr error
+		completed                                        bool
 	}{
 		{name: "success"},
+		{name: "publish error", publishErr: failure},
 		{name: "not found", getErr: trip.ErrTripNotFound},
 		{name: "get error", getErr: failure},
 		{name: "completed", completed: true},
@@ -38,6 +39,7 @@ func TestExecute(t *testing.T) {
 			repository := NewMocktripRepository(ctrl)
 			transactions := NewMocktxManager(ctrl)
 			metrics := NewMockmetrics(ctrl)
+			publisher := NewMockpublisher(ctrl)
 			record := model.Trip{ID: uuid.New(), Status: trip.StatusActive, StartedAt: time.Now().UTC()}
 			if tc.completed {
 				record.Status = trip.StatusCompleted
@@ -59,10 +61,11 @@ func TestExecute(t *testing.T) {
 					}
 					if tc.finishErr == nil && tc.historyErr == nil {
 						metrics.EXPECT().Completed(gomock.Any())
+						publisher.EXPECT().PublishCompleted(gomock.Any(), gomock.Any()).Return(tc.publishErr)
 					}
 				}
 			}
-			usecase := finish.New(repository, transactions, slog.New(slog.NewTextHandler(io.Discard, nil)), metrics)
+			usecase := finish.New(repository, transactions, slog.New(slog.NewTextHandler(io.Discard, nil)), metrics, publisher)
 			actual, err := usecase.Execute(context.Background(), record.ID)
 			switch {
 			case tc.txErr != nil:

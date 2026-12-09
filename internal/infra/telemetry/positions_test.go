@@ -22,12 +22,12 @@ func TestPositionMetrics(t *testing.T) {
 	metrics.Queued(ctx, "queued")
 	metrics.Processed(ctx, "success", 500*time.Millisecond)
 	metrics.Processed(ctx, "cancelled", 0)
-	metrics.QueueChanged(2)
+	metrics.QueueSize(2)
 	metrics.ActiveChanged(1)
 
 	for _, busy := range []bool{true, false} {
 		if !busy {
-			metrics.QueueChanged(-2)
+			metrics.QueueSize(0)
 			metrics.ActiveChanged(-1)
 		}
 

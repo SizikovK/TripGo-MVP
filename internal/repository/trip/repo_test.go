@@ -84,7 +84,7 @@ func TestTransactionsAndConcurrency(t *testing.T) {
 	metrics, err := telemetry.NewTrips(noop.NewMeterProvider().Meter("test"), repository.CountActive, time.Second, logger)
 	require.NoError(t, err)
 	creator := create.New(repository, transactions, logger, metrics)
-	finisher := finish.New(repository, transactions, logger, metrics)
+	finisher := finish.New(repository, transactions, logger, metrics, discardEvents{})
 	data := model.CreateTrip{UserID: uuid.New(), DriverID: uuid.New(), Price: 100}
 	record := model.Trip{Data: data, ID: uuid.New(), Status: domain.StatusActive, StartedAt: time.Now().UTC()}
 	failure := errors.New("test rollback")
@@ -166,3 +166,7 @@ func TestTransactionsAndConcurrency(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, count)
 }
+
+type discardEvents struct{}
+
+func (discardEvents) PublishCompleted(context.Context, model.Trip) error { return nil }

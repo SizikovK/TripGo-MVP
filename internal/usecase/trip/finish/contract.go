@@ -23,3 +23,7 @@ type txManager interface {
 type metrics interface {
 	Completed(context.Context)
 }
+
+type publisher interface {
+	PublishCompleted(context.Context, model.Trip) error
+}

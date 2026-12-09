@@ -94,13 +94,12 @@ func (p *Pool) enqueue(ctx context.Context, request model.PositionRequest) strin
 
 	item := &task{request: request, origin: trace.SpanContextFromContext(ctx)}
 	p.pending[request.TripID] = item
-	p.metrics.QueueChanged(1)
 	select {
 	case p.queue <- item:
+		p.metrics.QueueSize(int64(len(p.queue)))
 		return "queued"
 	default:
 		delete(p.pending, request.TripID)
-		p.metrics.QueueChanged(-1)
 		return "dropped"
 	}
 }
@@ -115,7 +114,9 @@ func (p *Pool) work(ctx context.Context) {
 				return
 			}
 
-			p.metrics.QueueChanged(-1)
+			p.mu.Lock()
+			p.metrics.QueueSize(int64(len(p.queue)))
+			p.mu.Unlock()
 			p.process(ctx, item)
 		}
 	}

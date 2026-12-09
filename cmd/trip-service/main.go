@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"time"
 
+	"google.golang.org/grpc"
+
 	"github.com/SizikovK/TripGo-MVP/internal/config"
 	"github.com/SizikovK/TripGo-MVP/internal/container"
 )
@@ -46,12 +48,13 @@ func run() error {
 	}()
 	app.Logger.InfoContext(ctx, "service started", "addr", app.Server.Addr)
 	app.Start(context.WithoutCancel(ctx))
-	serverErrors := make(chan error, 1)
+	serverErrors := make(chan error, 2)
 	go func() { serverErrors <- app.Server.ListenAndServe() }()
+	go func() { serverErrors <- app.GRPC.Serve(app.GRPCListener) }()
 	select {
 	case err := <-serverErrors:
-		if !errors.Is(err, http.ErrServerClosed) {
-			return fmt.Errorf("HTTP server: %w", err)
+		if !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, grpc.ErrServerStopped) {
+			return fmt.Errorf("serve: %w", err)
 		}
 
 		return nil
@@ -71,11 +74,19 @@ func run() error {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 		defer cancel()
 		cleanupCtx = shutdownCtx
+		grpcStopped := make(chan struct{})
+		go func() { app.GRPC.GracefulStop(); close(grpcStopped) }()
 		if err := app.Server.Shutdown(shutdownCtx); err != nil {
 			return fmt.Errorf("shutdown HTTP: %w", err)
 		}
 
-		app.Logger.InfoContext(shutdownCtx, "HTTP server stopped")
+		select {
+		case <-grpcStopped:
+		case <-shutdownCtx.Done():
+			app.GRPC.Stop()
+			return fmt.Errorf("shutdown gRPC: %w", shutdownCtx.Err())
+		}
+		app.Logger.InfoContext(shutdownCtx, "HTTP and gRPC servers stopped")
 		return nil
 	}
 }

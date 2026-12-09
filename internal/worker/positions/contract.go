@@ -24,7 +24,7 @@ type ticker interface {
 
 type metrics interface {
 	Queued(context.Context, string)
-	QueueChanged(int64)
+	QueueSize(int64)
 	ActiveChanged(int64)
 	Processed(context.Context, string, time.Duration)
 }

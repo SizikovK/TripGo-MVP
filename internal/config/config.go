@@ -18,7 +18,15 @@ type Config struct {
 	PositionStaleAfter      time.Duration
 	PositionWorkers         int32
 	PositionQueueSize       int32
-	PushHTTPURL             string
+	PushGRPCAddr            string
+	GRPCAddr                string
+	BrokerBrokers           []string
+	TripEventsTopic         string
+	TripCommandsTopic       string
+	TripCommandsDLQTopic    string
+	ConsumerGroup           string
+	ConsumerWorkers         int32
+	BrokerRequestTimeout    time.Duration
 	PushRequestTimeout      time.Duration
 	ServiceName             string
 	ServiceVersion          string
@@ -153,6 +161,10 @@ func fromEnv(getenv func(string) string) (*Config, error) {
 		return nil, err
 	}
 
+	if err := cfg.loadMessaging(value); err != nil {
+		return nil, err
+	}
+
 	return cfg, nil
 }
 
@@ -183,10 +195,9 @@ func (cfg *Config) loadPositions(value func(string, string) string) error {
 		return errors.New("POSITION_QUEUE_SIZE должен быть положительным целым числом")
 	}
 
-	cfg.PushHTTPURL = value("PUSH_HTTP_URL", "")
-	endpoint, err := url.Parse(cfg.PushHTTPURL)
-	if err != nil || endpoint.Host == "" || (endpoint.Scheme != "http" && endpoint.Scheme != "https") {
-		return errors.New("PUSH_HTTP_URL обязателен и должен быть HTTP или HTTPS URL")
+	cfg.PushGRPCAddr = value("PUSH_GRPC_ADDR", "")
+	if !validAddress(cfg.PushGRPCAddr) {
+		return errors.New("PUSH_GRPC_ADDR обязателен и должен иметь вид host:port")
 	}
 
 	return nil
@@ -232,4 +243,52 @@ func getInt(key, value string) (int32, error) {
 	}
 
 	return int32(number), nil
+}
+
+func (cfg *Config) loadMessaging(value func(string, string) string) error {
+	cfg.GRPCAddr = value("GRPC_ADDR", ":9091")
+	if !validAddress(cfg.GRPCAddr) {
+		return errors.New("GRPC_ADDR должен иметь вид host:port")
+	}
+
+	brokers := value("BROKER_BROKERS", "")
+	if strings.TrimSpace(brokers) == "" {
+		return errors.New("BROKER_BROKERS обязателен")
+	}
+
+	cfg.BrokerBrokers = strings.Split(brokers, ",")
+	for i, address := range cfg.BrokerBrokers {
+		cfg.BrokerBrokers[i] = strings.TrimSpace(address)
+		if !validAddress(cfg.BrokerBrokers[i]) {
+			return errors.New("BROKER_BROKERS должен содержать адреса host:port через запятую")
+		}
+	}
+
+	cfg.TripEventsTopic = value("TRIP_EVENTS_TOPIC", "trip.events.v1")
+	cfg.TripCommandsTopic = value("TRIP_COMMANDS_TOPIC", "trip.commands.v1")
+	cfg.TripCommandsDLQTopic = value("TRIP_COMMANDS_DLQ_TOPIC", "trip.commands.v1.dlq")
+	cfg.ConsumerGroup = value("CONSUMER_GROUP", "trip-service")
+
+	var err error
+	cfg.ConsumerWorkers, err = getInt("CONSUMER_WORKERS", value("CONSUMER_WORKERS", "4"))
+	if err != nil || cfg.ConsumerWorkers <= 0 {
+		return errors.New("CONSUMER_WORKERS должен быть положительным числом")
+	}
+	cfg.BrokerRequestTimeout, err = getDuration("BROKER_REQUEST_TIMEOUT", value("BROKER_REQUEST_TIMEOUT", "3s"))
+	if err != nil {
+		return err
+	}
+	if cfg.BrokerRequestTimeout < time.Second {
+		return errors.New("BROKER_REQUEST_TIMEOUT должен быть не меньше 1s")
+	}
+	return nil
+}
+
+func validAddress(address string) bool {
+	_, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return false
+	}
+	number, err := strconv.Atoi(port)
+	return err == nil && number >= 1 && number <= 65535
 }
