@@ -42,6 +42,7 @@ type fixture struct {
 
 func newFixture(t *testing.T, workers, size int32) *fixture {
 	t.Helper()
+	sizeLimit := size
 	ctrl := gomock.NewController(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
@@ -55,7 +56,11 @@ func newFixture(t *testing.T, workers, size int32) *fixture {
 	ticker.EXPECT().Stop().Do(func() { close(f.stopped) })
 	f.metrics.EXPECT().Queued(gomock.Any(), gomock.Any()).Do(func(_ context.Context, result string) { f.results <- result }).AnyTimes()
 	f.metrics.EXPECT().Processed(gomock.Any(), gomock.Any(), gomock.Any()).Do(func(_ context.Context, result string, _ time.Duration) { f.processed <- result }).AnyTimes()
-	f.metrics.EXPECT().QueueChanged(gomock.Any()).Do(func(delta int64) { f.queue.Add(delta) }).AnyTimes()
+	f.metrics.EXPECT().QueueSize(gomock.Any()).Do(func(size int64) {
+		require.GreaterOrEqual(t, size, int64(0))
+		require.LessOrEqual(t, size, int64(sizeLimit))
+		f.queue.Store(size)
+	}).AnyTimes()
 	f.metrics.EXPECT().ActiveChanged(gomock.Any()).Do(func(delta int64) { f.active.Add(delta) }).AnyTimes()
 
 	traces := sdktrace.NewTracerProvider(sdktrace.WithSyncer(f.exporter))

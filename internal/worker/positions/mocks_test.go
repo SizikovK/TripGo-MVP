@@ -193,16 +193,16 @@ func (mr *MockmetricsMockRecorder) Processed(arg0, arg1, arg2 any) *gomock.Call 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Processed", reflect.TypeOf((*Mockmetrics)(nil).Processed), arg0, arg1, arg2)
 }
 
-// QueueChanged mocks base method.
-func (m *Mockmetrics) QueueChanged(arg0 int64) {
+// QueueSize mocks base method.
+func (m *Mockmetrics) QueueSize(arg0 int64) {
 	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "QueueChanged", arg0)
+	m.ctrl.Call(m, "QueueSize", arg0)
 }
 
-// QueueChanged indicates an expected call of QueueChanged.
-func (mr *MockmetricsMockRecorder) QueueChanged(arg0 any) *gomock.Call {
+// QueueSize indicates an expected call of QueueSize.
+func (mr *MockmetricsMockRecorder) QueueSize(arg0 any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "QueueChanged", reflect.TypeOf((*Mockmetrics)(nil).QueueChanged), arg0)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "QueueSize", reflect.TypeOf((*Mockmetrics)(nil).QueueSize), arg0)
 }
 
 // Queued mocks base method.

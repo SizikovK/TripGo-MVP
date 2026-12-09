@@ -62,7 +62,7 @@ func NewPositions(meter metric.Meter) (*Positions, error) {
 }
 
 func (p *Positions) Saved(ctx context.Context) { p.saved.Add(ctx, 1) }
-func (p *Positions) QueueChanged(delta int64)  { p.queue.Add(delta) }
+func (p *Positions) QueueSize(delta int64)  { p.queue.Store(delta) }
 func (p *Positions) ActiveChanged(delta int64) { p.active.Add(delta) }
 
 func (p *Positions) Queued(ctx context.Context, result string) {
