@@ -23,7 +23,12 @@ migrate: migrate-up
 
 generate:
 	go tool oapi-codegen -config api/oapi-codegen.yaml contracts/openapi/trip-service.openapi.yaml
-	PATH="$$(dirname "$$(go tool -n protoc-gen-go)"):$$PATH" protoc --go_out=internal/generated --go_opt=paths=source_relative --plugin=protoc-gen-go="$$(go tool -n protoc-gen-go)" --go-grpc_out=internal/generated --go-grpc_opt=paths=source_relative --plugin=protoc-gen-go-grpc="$$(go tool -n protoc-gen-go-grpc)" -I contracts/proto contracts/proto/trip/v1/trip_service.proto contracts/proto/push/v1/push.proto
+	protoc -I contracts/proto \
+		--plugin=protoc-gen-go="$$(go tool -n protoc-gen-go)" \
+		--plugin=protoc-gen-go-grpc="$$(go tool -n protoc-gen-go-grpc)" \
+		--go_out=internal/generated --go_opt=paths=source_relative \
+		--go-grpc_out=internal/generated --go-grpc_opt=paths=source_relative \
+		contracts/proto/trip/v1/trip_service.proto contracts/proto/push/v1/push.proto
 	go generate ./internal/usecase/... ./internal/http/... ./internal/worker/... ./internal/grpc/... ./internal/consumer/... ./internal/infra/kafka/... ./internal/gateway/...
 
 migrate-up:
