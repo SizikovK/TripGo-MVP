@@ -196,7 +196,7 @@ func (cfg *Config) loadPositions(value func(string, string) string) error {
 	}
 
 	cfg.PushGRPCAddr = value("PUSH_GRPC_ADDR", "")
-	if _, _, err := net.SplitHostPort(cfg.PushGRPCAddr); err != nil {
+	if !validAddress(cfg.PushGRPCAddr) {
 		return errors.New("PUSH_GRPC_ADDR обязателен и должен иметь вид host:port")
 	}
 
@@ -247,7 +247,7 @@ func getInt(key, value string) (int32, error) {
 
 func (cfg *Config) loadMessaging(value func(string, string) string) error {
 	cfg.GRPCAddr = value("GRPC_ADDR", ":9091")
-	if _, port, err := net.SplitHostPort(cfg.GRPCAddr); err != nil || port == "" {
+	if !validAddress(cfg.GRPCAddr) {
 		return errors.New("GRPC_ADDR должен иметь вид host:port")
 	}
 
@@ -255,22 +255,40 @@ func (cfg *Config) loadMessaging(value func(string, string) string) error {
 	if strings.TrimSpace(brokers) == "" {
 		return errors.New("BROKER_BROKERS обязателен")
 	}
+
 	cfg.BrokerBrokers = strings.Split(brokers, ",")
 	for i, address := range cfg.BrokerBrokers {
 		cfg.BrokerBrokers[i] = strings.TrimSpace(address)
-		if _, _, err := net.SplitHostPort(cfg.BrokerBrokers[i]); err != nil {
+		if !validAddress(cfg.BrokerBrokers[i]) {
 			return errors.New("BROKER_BROKERS должен содержать адреса host:port через запятую")
 		}
 	}
+
 	cfg.TripEventsTopic = value("TRIP_EVENTS_TOPIC", "trip.events.v1")
 	cfg.TripCommandsTopic = value("TRIP_COMMANDS_TOPIC", "trip.commands.v1")
 	cfg.TripCommandsDLQTopic = value("TRIP_COMMANDS_DLQ_TOPIC", "trip.commands.v1.dlq")
 	cfg.ConsumerGroup = value("CONSUMER_GROUP", "trip-service")
+
 	var err error
 	cfg.ConsumerWorkers, err = getInt("CONSUMER_WORKERS", value("CONSUMER_WORKERS", "4"))
 	if err != nil || cfg.ConsumerWorkers <= 0 {
 		return errors.New("CONSUMER_WORKERS должен быть положительным числом")
 	}
 	cfg.BrokerRequestTimeout, err = getDuration("BROKER_REQUEST_TIMEOUT", value("BROKER_REQUEST_TIMEOUT", "3s"))
-	return err
+	if err != nil {
+		return err
+	}
+	if cfg.BrokerRequestTimeout < time.Second {
+		return errors.New("BROKER_REQUEST_TIMEOUT должен быть не меньше 1s")
+	}
+	return nil
+}
+
+func validAddress(address string) bool {
+	_, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return false
+	}
+	number, err := strconv.Atoi(port)
+	return err == nil && number >= 1 && number <= 65535
 }

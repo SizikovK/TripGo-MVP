@@ -19,6 +19,7 @@ func TestFromEnv(t *testing.T) {
 		{name: "bad broker", key: brokerAddresses, value: invalidValue, invalid: true},
 		{name: "bad grpc", key: "GRPC_ADDR", value: invalidValue, invalid: true},
 		{name: "zero consumer workers", key: "CONSUMER_WORKERS", value: "0", invalid: true},
+		{name: "small broker timeout", key: "BROKER_REQUEST_TIMEOUT", value: "500ms", invalid: true},
 		{name: "bad broker timeout", key: "BROKER_REQUEST_TIMEOUT", value: "0s", invalid: true},
 		{name: "missing database", key: "DATABASE_URL", invalid: true},
 		{name: "missing collector", key: collectorEndpoint, invalid: true},

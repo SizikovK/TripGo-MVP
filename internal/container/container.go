@@ -5,13 +5,23 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"google.golang.org/grpc"
 
 	"github.com/SizikovK/TripGo-MVP/internal/config"
+	"github.com/SizikovK/TripGo-MVP/internal/consumer/tripcommands"
+	"github.com/SizikovK/TripGo-MVP/internal/gateway/events"
 	"github.com/SizikovK/TripGo-MVP/internal/gateway/push"
+	grpcserver "github.com/SizikovK/TripGo-MVP/internal/grpc"
+	grpcadd "github.com/SizikovK/TripGo-MVP/internal/grpc/trip/addposition"
+	grpccreate "github.com/SizikovK/TripGo-MVP/internal/grpc/trip/create"
+	grpcfinish "github.com/SizikovK/TripGo-MVP/internal/grpc/trip/finish"
+	grpcget "github.com/SizikovK/TripGo-MVP/internal/grpc/trip/get"
+	grpclist "github.com/SizikovK/TripGo-MVP/internal/grpc/trip/listpositions"
 	httpserver "github.com/SizikovK/TripGo-MVP/internal/http"
 	positionhttpcreate "github.com/SizikovK/TripGo-MVP/internal/http/position/create"
 	positionhttplist "github.com/SizikovK/TripGo-MVP/internal/http/position/list"
@@ -19,6 +29,7 @@ import (
 	httpfinish "github.com/SizikovK/TripGo-MVP/internal/http/trip/finish"
 	httpget "github.com/SizikovK/TripGo-MVP/internal/http/trip/get"
 	"github.com/SizikovK/TripGo-MVP/internal/infra/clock"
+	"github.com/SizikovK/TripGo-MVP/internal/infra/kafka"
 	"github.com/SizikovK/TripGo-MVP/internal/infra/postgres"
 	"github.com/SizikovK/TripGo-MVP/internal/infra/postgres/transaction"
 	"github.com/SizikovK/TripGo-MVP/internal/infra/telemetry"
@@ -33,6 +44,10 @@ import (
 
 type Container struct {
 	Server          *http.Server
+	GRPC            *grpc.Server
+	GRPCListener    net.Listener
+	producer        *kafka.Producer
+	consumer        *kafka.Consumer
 	Logger          *slog.Logger
 	pool            *pgxpool.Pool
 	telemetry       *telemetry.Providers
@@ -70,14 +85,31 @@ func New(ctx context.Context, cfg *config.Config) (*Container, error) {
 
 	createTrip := create.New(repository, transactions, logger, metrics)
 	getTrip := get.New(repository)
-	finishTrip := finish.New(repository, transactions, logger, metrics)
+	messaging, err := telemetry.NewMessaging(providers.Meters.Meter("tripgo.messaging"))
+	if err != nil {
+		_ = app.Close(ctx)
+		return nil, err
+	}
+	app.producer, err = kafka.NewProducer(cfg.BrokerBrokers, cfg.BrokerRequestTimeout, providers.Meters)
+	if err != nil {
+		_ = app.Close(ctx)
+		return nil, err
+	}
+	publisher := events.New(app.producer, messaging, cfg.TripEventsTopic)
+	finishTrip := finish.New(repository, transactions, logger, metrics, publisher)
+	commandHandler := tripcommands.New(createTrip, repository, transactions, app.producer, messaging, logger, cfg.TripCommandsDLQTopic, cfg.DatabaseQueryTimeout)
+	app.consumer, err = kafka.NewConsumer(cfg, commandHandler, logger, providers.Meters)
+	if err != nil {
+		_ = app.Close(ctx)
+		return nil, err
+	}
 	positionMetrics, err := telemetry.NewPositions(providers.Meters.Meter("tripgo.positions"))
 	if err != nil {
 		_ = app.Close(ctx)
 		return nil, err
 	}
 
-	app.push, err = push.New(cfg.PushHTTPURL, cfg.PushRequestTimeout, providers.Traces)
+	app.push, err = push.New(cfg.PushGRPCAddr, cfg.PushRequestTimeout, logger, providers.Traces, providers.Meters)
 	if err != nil {
 		_ = app.Close(ctx)
 		return nil, err
@@ -100,12 +132,27 @@ func New(ctx context.Context, cfg *config.Config) (*Container, error) {
 	}
 
 	app.Server = server
+	app.GRPC, err = grpcserver.New(grpcserver.Dependencies{
+		Create: grpccreate.New(createTrip), Get: grpcget.New(getTrip), Finish: grpcfinish.New(finishTrip),
+		AddPosition: grpcadd.New(createPosition), ListPositions: grpclist.New(listPositions),
+		Logger: logger, Traces: providers.Traces, Meters: providers.Meters, Timeout: cfg.DatabaseQueryTimeout + cfg.BrokerRequestTimeout,
+	})
+	if err != nil {
+		_ = app.Close(ctx)
+		return nil, err
+	}
+	app.GRPCListener, err = net.Listen("tcp", cfg.GRPCAddr)
+	if err != nil {
+		_ = app.Close(ctx)
+		return nil, fmt.Errorf("listen gRPC: %w", err)
+	}
 
 	return app, nil
 }
 
 func (c *Container) Start(ctx context.Context) {
 	c.positions.Start(ctx)
+	c.consumer.Start(ctx)
 }
 
 func (c *Container) Close(ctx context.Context) error {
@@ -119,6 +166,21 @@ func (c *Container) Close(ctx context.Context) error {
 	var err error
 	if c.Server != nil {
 		err = c.Server.Close()
+	}
+
+	if c.GRPC != nil {
+		c.GRPC.Stop()
+	}
+	if c.GRPCListener != nil {
+		if closeErr := c.GRPCListener.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+			err = errors.Join(err, closeErr)
+		}
+	}
+	if c.consumer != nil {
+		err = errors.Join(err, c.consumer.Shutdown(cleanup), c.consumer.Close())
+	}
+	if c.producer != nil {
+		c.producer.Close()
 	}
 
 	if c.positions != nil {
